@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-prod.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # pip-tools 7.7.0 не имеет --check: тот же pip-compile и diff с файлом в git.
+      - name: pip-compile --check
+        run: |
+          python -m venv /tmp/lock-check
+          /tmp/lock-check/bin/pip install --upgrade pip
+          /tmp/lock-check/bin/pip install pip-tools==7.7.0
+          cp requirements-prod.txt /tmp/requirements-prod.txt
+          cp requirements.txt /tmp/requirements.txt
+          /tmp/lock-check/bin/pip-compile --quiet --no-strip-extras --generate-hashes --output-file=requirements-prod.txt requirements-prod.in
+          /tmp/lock-check/bin/pip-compile --quiet --constraint=requirements-prod.txt --no-strip-extras --generate-hashes --output-file=requirements.txt requirements.in
+          diff -u /tmp/requirements-prod.txt requirements-prod.txt
+          diff -u /tmp/requirements.txt requirements.txt
+
+      - name: Ruff
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Mypy
+        # App + entrypoints only; tests use lightweight doubles that fight redis-py 5 stubs.
+        run: mypy app bot.py --ignore-missing-imports
+
+      - name: Pytest
+        run: pytest tests/ -v
+
+      - name: Prod requirements install smoke
+        run: |
+          python -m venv /tmp/prod-venv
+          /tmp/prod-venv/bin/python -m pip install --upgrade pip
+          /tmp/prod-venv/bin/pip install -r requirements-prod.txt
+          /tmp/prod-venv/bin/python -c "import aiohttp, httpx, redis, boto3, sentry_sdk, pydantic"
+
+      - name: Docker image build smoke
+        run: docker build -t ai-assistans:ci .
+
+      - name: Docker entrypoint smoke
+        run: |
+          docker run --rm \
+            -e REDIS_HOST=redis \
+            -e REDIS_PASSWORD='p@ss word' \
+            ai-assistans:ci \
+            python -c "import os; url=os.environ['REDIS_URL']; assert url=='redis://:p%40ss%20word@redis:6379/0', url"
+          docker run --rm \
+            -e REDIS_HOST=redis \
+            ai-assistans:ci \
+            python -c "import os; url=os.environ['REDIS_URL']; assert url=='redis://redis:6379/0', url"
+          docker run --rm \
+            -e POSTGRES_HOST=postgres \
+            -e POSTGRES_PASSWORD='p@ss word' \
+            ai-assistans:ci \
+            python -c "import os; url=os.environ['MEMORY_DB_URL']; assert url=='postgresql://postgres:p%40ss%20word@postgres:5432/memory', url"
+          docker run --rm \
+            -e POSTGRES_HOST=postgres \
+            ai-assistans:ci \
+            python -c "import os; url=os.environ['MEMORY_DB_URL']; assert url=='postgresql://postgres@postgres:5432/memory', url"
+          if docker run --rm \
+            -e ENVIRONMENT=production \
+            -e MEMORY_ENABLED=1 \
+            -e POSTGRES_HOST=postgres \
+            ai-assistans:ci \
+            python -c "raise SystemExit('memory db should be rejected')"; then
+            echo "empty postgres password was accepted" >&2
+            exit 1
+          fi

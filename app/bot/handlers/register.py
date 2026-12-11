@@ -1,0 +1,358 @@
+"""Handler registration."""
+
+from __future__ import annotations
+
+from app.bot import runtime as R
+from app.bot.constants import (
+    EditAssistantSG,
+    MemoryFileSG,
+    NewAssistantSG,
+    NewTopicSG,
+    RememberSG,
+    RenameTopicSG,
+)
+from app.bot.handlers.assistants import (
+    on_assistants_done,
+    on_assistants_page,
+    on_asst_del_ask,
+    on_asst_del_yes,
+    on_asst_edit_ask,
+    on_asst_edit_back,
+    on_asst_icon_menu,
+    on_asst_new_back,
+    on_asst_new_commit,
+    on_asst_new_icon,
+    on_asst_new_icon_back,
+    on_asst_new_icon_menu,
+    on_asst_new_image,
+    on_asst_new_models_page,
+    on_asst_new_start,
+    on_asst_new_text,
+    on_asst_new_to_name,
+    on_asst_rename_ask,
+    on_asst_use,
+    on_icon_page,
+    on_menu_assistants_button,
+    on_set_persona_icon,
+    sg_edit_name,
+    sg_edit_prompt,
+    sg_new_assistant_models,
+    sg_new_assistant_name,
+    sg_new_assistant_prompt,
+)
+from app.bot.handlers.chat import handle_text, handle_voice
+from app.bot.handlers.commands import (
+    MenuLabel,
+    _CommandLeavesWizard,
+    cmd_cancel,
+    cmd_help,
+    cmd_menu,
+    cmd_start,
+    cmd_unknown,
+    on_menu_help_button,
+    on_menu_label,
+)
+from app.bot.handlers.media import (
+    handle_audio,
+    handle_document,
+    handle_photo,
+    handle_video_file,
+    on_upload_cancel,
+)
+from app.bot.handlers.memory import (
+    cmd_memory,
+    cmd_remember,
+    on_memory_delete,
+    on_memory_delete_ask,
+    on_memory_done,
+    on_memory_forget_ask,
+    on_memory_forget_yes,
+    on_memory_home,
+    on_memory_list,
+    on_memory_page,
+    on_memory_remember,
+    on_memory_remember_cancel,
+    on_memory_settings,
+    on_menu_memory,
+    sg_remember_text,
+)
+from app.bot.handlers.memory_files import (
+    on_memory_add_file,
+    on_memory_facts_ask,
+    on_memory_facts_cancel,
+    on_memory_facts_tab,
+    on_memory_file_cancel,
+    on_memory_file_delete,
+    on_memory_file_delete_ask,
+    on_memory_file_facts,
+    on_memory_files_page,
+    on_memory_files_tab,
+    on_memory_save,
+    on_memory_stats_tab,
+    sg_memory_facts_number,
+    sg_memory_file_wait,
+)
+from app.bot.handlers.presets import (
+    on_preset_apply,
+    on_preset_view,
+    on_presets_open,
+    on_presets_page,
+)
+from app.bot.handlers.settings import (
+    on_history_menu,
+    on_image_models_page,
+    on_menu_settings_button,
+    on_picker_done,
+    on_set_history,
+    on_set_image_file,
+    on_set_image_menu,
+    on_set_image_model,
+    on_set_persona_background,
+    on_set_persona_size,
+    on_set_text_menu,
+    on_set_text_model,
+    on_set_tts_model,
+    on_set_video,
+    on_settings_close,
+    on_settings_open,
+    on_settings_persona,
+    on_video_menu,
+    on_voice_menu,
+    on_voice_mode,
+    on_voice_name,
+    on_voice_names_page,
+    on_voice_role,
+)
+from app.bot.handlers.topics import (
+    on_menu_topics_button,
+    on_topic_delete_ask,
+    on_topic_delete_yes,
+    on_topic_list,
+    on_topic_new,
+    on_topic_rename,
+    on_topic_use,
+    on_topics_done,
+    on_topics_page,
+    sg_new_topic_name,
+    sg_rename_topic_name,
+)
+from app.vk.dispatcher import Dispatcher
+from app.vk.filters import Command, CommandStart, F
+
+
+async def _log_membership(message: object) -> None:
+    """message_allow / message_deny: только лог, в чат ничего не пишем."""
+    from app.bot.constants import logger
+
+    logger.info(
+        "vk_membership_event",
+        text=getattr(message, "text", ""),
+        user_id=getattr(getattr(message, "from_user", None), "id", None),
+    )
+
+
+def _register_handlers(dispatcher: Dispatcher) -> None:
+    """Команды /start, /help, /menu, /cancel.
+
+    «Персоны», «Темы», «Настройки» и «Помощь» — кнопки главного меню. Остальное — inline.
+    Старый клиент шлёт подпись кнопки текстом: её ловит ``MenuLabel`` раньше диалога.
+    Любой другой некомандный текст ловит ``F.text``.
+    """
+    dispatcher.membership.register(_log_membership)
+    dispatcher.message.middleware(R._CleanChat())
+    dispatcher.callback_query.middleware(R._CleanChat())
+    dispatcher.message.middleware(_CommandLeavesWizard())
+    dispatcher.message.register(cmd_start, CommandStart())
+    dispatcher.message.register(cmd_help, Command("help"))
+    dispatcher.message.register(cmd_menu, Command("menu"))
+    dispatcher.message.register(cmd_cancel, Command("cancel"))
+    dispatcher.message.register(cmd_memory, Command("memory"))
+    dispatcher.message.register(cmd_remember, Command("remember"))
+    dispatcher.message.register(on_menu_label, MenuLabel())
+    dispatcher.callback_query.register(
+        on_menu_assistants_button, F.data == "menu:assistants"
+    )
+    dispatcher.callback_query.register(on_menu_topics_button, F.data == "menu:topics")
+    dispatcher.callback_query.register(
+        on_menu_settings_button, F.data == "menu:settings"
+    )
+    dispatcher.callback_query.register(on_menu_help_button, F.data == "menu:help")
+    dispatcher.callback_query.register(on_menu_memory, F.data == "menu:memory")
+    dispatcher.callback_query.register(on_memory_page, F.data.startswith("mem:page:"))
+    dispatcher.callback_query.register(
+        on_memory_delete_ask, F.data.startswith("mem:askdel:")
+    )
+    dispatcher.callback_query.register(on_memory_delete, F.data.startswith("mem:del:"))
+    dispatcher.callback_query.register(
+        on_memory_files_page, F.data.startswith("mem:fpage:")
+    )
+    dispatcher.callback_query.register(
+        on_memory_file_delete_ask, F.data.startswith("mem:askfdel:")
+    )
+    dispatcher.callback_query.register(
+        on_memory_file_delete, F.data.startswith("mem:fdel:")
+    )
+    dispatcher.callback_query.register(
+        on_memory_facts_cancel, F.data == "mem:facts:cancel"
+    )
+    dispatcher.callback_query.register(
+        on_memory_facts_ask, F.data.startswith("mem:facts:ask:")
+    )
+    dispatcher.callback_query.register(
+        on_memory_file_facts, F.data.startswith("mem:facts:")
+    )
+    dispatcher.callback_query.register(on_memory_add_file, F.data == "mem:file:add")
+    dispatcher.callback_query.register(
+        on_memory_file_cancel, F.data == "mem:file:cancel"
+    )
+    dispatcher.callback_query.register(on_memory_home, F.data == "mem:home")
+    dispatcher.callback_query.register(on_memory_settings, F.data == "mem:settings")
+    dispatcher.callback_query.register(on_memory_files_tab, F.data == "mem:tab:files")
+    dispatcher.callback_query.register(on_memory_facts_tab, F.data == "mem:tab:facts")
+    dispatcher.callback_query.register(on_memory_stats_tab, F.data == "mem:tab:stats")
+    dispatcher.callback_query.register(on_memory_save, F.data.startswith("mem:save:"))
+    dispatcher.callback_query.register(on_memory_forget_ask, F.data == "mem:forget")
+    dispatcher.callback_query.register(on_memory_forget_yes, F.data == "mem:forget:yes")
+    dispatcher.callback_query.register(on_memory_list, F.data == "mem:list")
+    dispatcher.callback_query.register(on_memory_remember, F.data == "mem:remember")
+    dispatcher.callback_query.register(
+        on_memory_remember_cancel, F.data == "mem:remember:cancel"
+    )
+    dispatcher.callback_query.register(on_memory_done, F.data == "mem:done")
+    dispatcher.callback_query.register(
+        on_assistants_page, F.data.startswith("asst_page:")
+    )
+    dispatcher.callback_query.register(on_assistants_done, F.data == "asst:done")
+    dispatcher.callback_query.register(on_topics_page, F.data.startswith("topic_page:"))
+    dispatcher.callback_query.register(on_topics_done, F.data == "topic:done")
+    dispatcher.callback_query.register(
+        on_asst_rename_ask, F.data.startswith("asst_rename:")
+    )
+    dispatcher.callback_query.register(
+        on_asst_edit_ask, F.data.startswith("asst_edit:")
+    )
+    dispatcher.callback_query.register(
+        on_topic_delete_ask, F.data.startswith("topic_del_ask:")
+    )
+    dispatcher.callback_query.register(
+        on_topic_delete_yes, F.data.startswith("topic_del_yes:")
+    )
+    dispatcher.callback_query.register(
+        on_upload_cancel, F.data.startswith("upload:cancel:")
+    )
+    dispatcher.message.register(cmd_unknown, F.text.startswith("/"))
+    # Только текст: иначе голос, аудио и видео съедает шаг мастера
+    # раньше своих хендлеров, и _reject_if_busy не вызывается.
+    dispatcher.message.register(sg_new_assistant_name, NewAssistantSG.name, F.text)
+    dispatcher.message.register(sg_edit_name, EditAssistantSG.name, F.text)
+    dispatcher.message.register(sg_edit_prompt, EditAssistantSG.prompt, F.text)
+    dispatcher.message.register(sg_new_assistant_prompt, NewAssistantSG.prompt, F.text)
+    dispatcher.message.register(sg_new_assistant_models, NewAssistantSG.models, F.text)
+    dispatcher.message.register(sg_new_topic_name, NewTopicSG.name, F.text)
+    dispatcher.message.register(sg_rename_topic_name, RenameTopicSG.name, F.text)
+    dispatcher.message.register(sg_remember_text, RememberSG.text, F.text)
+    dispatcher.message.register(sg_memory_file_wait, MemoryFileSG.upload, F.text)
+    dispatcher.message.register(
+        sg_memory_facts_number, MemoryFileSG.facts_number, F.text
+    )
+    dispatcher.callback_query.register(on_asst_use, F.data.startswith("asst:use:"))
+    dispatcher.callback_query.register(
+        on_asst_del_ask, F.data.startswith("asst:del_ask:")
+    )
+    dispatcher.callback_query.register(
+        on_asst_del_yes, F.data.startswith("asst:del_yes:")
+    )
+    dispatcher.callback_query.register(on_asst_new_start, F.data == "asst:new")
+    dispatcher.callback_query.register(on_asst_new_back, F.data == "asst:new_back")
+    dispatcher.callback_query.register(
+        on_asst_new_to_name, F.data == "asst:new_to_name"
+    )
+    dispatcher.callback_query.register(on_asst_edit_back, F.data == "asst:edit_back")
+    dispatcher.callback_query.register(
+        on_asst_new_text, F.data.startswith("asst:new_text:")
+    )
+    dispatcher.callback_query.register(
+        on_asst_new_image, F.data.startswith("asst:new_image:")
+    )
+    dispatcher.callback_query.register(
+        on_asst_new_models_page, F.data.startswith("asst:new_models:")
+    )
+    dispatcher.callback_query.register(on_icon_page, F.data.startswith("iconpage|"))
+    dispatcher.callback_query.register(on_asst_new_commit, F.data == "asst:new_commit")
+    dispatcher.callback_query.register(
+        on_asst_new_icon_menu, F.data == "asst:new_icon_menu"
+    )
+    dispatcher.callback_query.register(
+        on_asst_new_icon_back, F.data == "asst:new_icon_back"
+    )
+    dispatcher.callback_query.register(
+        on_asst_new_icon, F.data.startswith("asst:new_icon:")
+    )
+    dispatcher.callback_query.register(on_asst_icon_menu, F.data == "asst_icon_menu")
+    dispatcher.callback_query.register(
+        on_set_persona_icon, F.data.startswith("set_icon:")
+    )
+    dispatcher.callback_query.register(on_presets_open, F.data == "preset:list")
+    dispatcher.callback_query.register(
+        on_presets_page, F.data.startswith("preset_page:")
+    )
+    dispatcher.callback_query.register(
+        on_preset_view, F.data.startswith("preset:view:")
+    )
+    dispatcher.callback_query.register(
+        on_preset_apply, F.data.startswith("preset:apply:")
+    )
+    dispatcher.callback_query.register(on_topic_list, F.data.startswith("topic:list"))
+    dispatcher.callback_query.register(on_topic_use, F.data.startswith("topic:use:"))
+    dispatcher.callback_query.register(
+        on_topic_rename, F.data.startswith("topic:rename:")
+    )
+    dispatcher.callback_query.register(on_topic_new, F.data.startswith("topic:new"))
+    dispatcher.callback_query.register(on_settings_open, F.data == "settings:open")
+    dispatcher.callback_query.register(on_settings_close, F.data == "settings:close")
+    dispatcher.callback_query.register(
+        on_settings_persona, F.data == "settings:persona"
+    )
+    dispatcher.callback_query.register(on_set_text_menu, F.data == "set_text_menu")
+    dispatcher.callback_query.register(on_set_image_menu, F.data == "set_image_menu")
+    dispatcher.callback_query.register(on_video_menu, F.data == "video_menu")
+    dispatcher.callback_query.register(on_set_video, F.data.startswith("video:"))
+    dispatcher.callback_query.register(on_picker_done, F.data.startswith("picker:done"))
+    dispatcher.callback_query.register(on_voice_menu, F.data == "voice_menu")
+    dispatcher.callback_query.register(
+        on_set_persona_size, F.data.startswith("set_size:")
+    )
+    dispatcher.callback_query.register(
+        on_history_menu, F.data.startswith("history_menu:")
+    )
+    dispatcher.callback_query.register(
+        on_set_history, F.data.startswith("set_history:")
+    )
+    dispatcher.callback_query.register(
+        on_set_persona_background, F.data.startswith("set_bg:")
+    )
+    dispatcher.callback_query.register(
+        on_set_image_file, F.data.startswith("set_file:")
+    )
+    dispatcher.callback_query.register(on_voice_mode, F.data.startswith("voice_mode:"))
+    dispatcher.callback_query.register(on_voice_name, F.data.startswith("voice_name:"))
+    dispatcher.callback_query.register(on_voice_role, F.data.startswith("voice_role:"))
+    dispatcher.callback_query.register(
+        on_set_text_model, F.data.startswith("set_text:")
+    )
+    dispatcher.callback_query.register(
+        on_set_image_model, F.data.startswith("set_image:")
+    )
+    dispatcher.callback_query.register(
+        on_image_models_page, F.data.startswith("imgpage:")
+    )
+    dispatcher.callback_query.register(
+        on_voice_names_page, F.data.startswith("voicepage:")
+    )
+    dispatcher.callback_query.register(on_set_tts_model, F.data.startswith("set_tts:"))
+    dispatcher.message.register(handle_voice, F.voice)
+    dispatcher.message.register(handle_audio, F.audio)
+    dispatcher.message.register(handle_video_file, F.video | F.video_note)
+    dispatcher.message.register(handle_photo, F.photo)
+    dispatcher.message.register(handle_document, F.document)
+    dispatcher.message.register(handle_text, F.text & ~F.text.startswith("/"))

@@ -1,0 +1,84 @@
+name: Deploy
+
+# Публикация образа только после успешного CI на main.
+# github.ref у workflow_run — ветка по умолчанию; проверяем и её, и head_branch.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+# Два зелёных CI не выкладываются одновременно: второй ждёт, пока первый
+# закончит SSH. Отмена посередине up оставила бы VPS на полусобранном стеке.
+concurrency:
+  group: deploy-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image name
+        id: image
+        run: |
+          echo "name=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.image.outputs.name }}:latest
+            ${{ steps.image.outputs.name }}:${{ github.event.workflow_run.head_sha }}
+
+      # Каталог на VPS: /home/deploy/AI_assistants_VK_family. Секреты: SSH_HOST, SSH_USER, SSH_PRIVATE_KEY.
+      # Один процесс бота и Redis. Память — профиль memory, если она уже в .env.
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          # Дефолт action — 10m. Pull большого образа съедает его, и up
+          # обрывается на «Starting» сообщением Run Command Timeout.
+          command_timeout: 20m
+          script: |
+            set -e
+            cd /home/deploy/AI_assistants_VK_family
+            if [ ! -f .env ]; then
+              echo ".env нет в /home/deploy/AI_assistants_VK_family. Деплой его не создаёт: там токены." >&2
+              exit 1
+            fi
+            image='${{ steps.image.outputs.name }}:${{ github.event.workflow_run.head_sha }}'
+            # Тег только в окружении этой команды. .env меняется после pull:
+            # оборванная загрузка оставляет прежний образ.
+            APP_IMAGE="$image" docker compose pull
+            if grep -q '^APP_IMAGE=' .env; then
+              sed -i "s|^APP_IMAGE=.*|APP_IMAGE=${image}|" .env
+            else
+              printf '\nAPP_IMAGE=%s\n' "$image" >> .env
+            fi
+            docker compose up -d

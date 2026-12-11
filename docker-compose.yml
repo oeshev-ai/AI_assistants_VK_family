@@ -1,0 +1,155 @@
+name: ai-assistants-vk
+
+# APP_IMAGE: тег GHCR, который публикует workflow Deploy (docker compose pull).
+# Локально по умолчанию образ собирается как ai-assistans:local, чтобы build и up
+# работали без реестра.
+x-app: &app
+  image: ${APP_IMAGE:-ai-assistans:local}
+  build: .
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Состояние бота: темы, персоны, FSM, лимиты. Медиа в процессе бота.
+    # volatile-ttl снимает ключ с самым коротким остатком TTL.
+    # REDIS_MAXMEMORY — число и единица (256mb). Потолок контейнера выше maxmemory.
+    mem_limit: 512m
+    memswap_limit: 512m
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-256mb}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        MEM="$${REDIS_MAXMEMORY:-256mb}"
+        if ! echo "$$MEM" | grep -Eq '^[0-9]+(kb|mb|gb)$$'; then
+          echo "invalid REDIS_MAXMEMORY: $$MEM (expected: ^[0-9]+(kb|mb|gb)$$)" >&2
+          exit 1
+        fi
+        ARGS="--appendonly yes --maxmemory $$MEM --maxmemory-policy volatile-ttl"
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          ARGS="$$ARGS --requirepass $$REDIS_PASSWORD"
+        fi
+        exec redis-server $$ARGS
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'if [ -n "$$REDIS_PASSWORD" ]; then REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping; else redis-cli ping; fi',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bot:
+    <<: *app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Хост — сервис compose. REDIS_URL собирает entrypoint: пароль
+      # percent-encoding, пустой пароль без userinfo.
+      # Пустой REDIS_PASSWORD при ENVIRONMENT=production завершает процесс бота.
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      # URL памяти собирает entrypoint. Профиль memory поднимает postgres;
+      # без него бот не ждёт БД (depends_on.required: false).
+      POSTGRES_HOST: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      MEMORY_ENABLED: ${MEMORY_ENABLED:-0}
+      MEDIA_MAX_CONCURRENT: ${MEDIA_MAX_CONCURRENT:-2}
+      MEDIA_TASK_SHUTDOWN_TIMEOUT: ${MEDIA_TASK_SHUTDOWN_TIMEOUT:-30}
+      ENVIRONMENT: production
+      HEALTH_PORT: ${HEALTH_PORT:-8086}
+      HEALTH_BIND: "0.0.0.0"
+      # nginx завершает TLS и передаёт X-Forwarded-Proto
+      TRUST_PROXY: "1"
+    # Два upload по 512 МБ: объект на диске, в RAM только куски STT. cgroup режет контейнер, не VPS.
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os,urllib.request; port=os.environ.get('HEALTH_PORT','8086'); urllib.request.urlopen('http://127.0.0.1:%s/live' % port, timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    ports:
+      # Только localhost: наружу отдаёт nginx (домен → HEALTH_PORT)
+      - "127.0.0.1:${HEALTH_PORT:-8086}:${HEALTH_PORT:-8086}"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+        required: false
+
+  # docker compose --profile memory up -d и MEMORY_ENABLED=1.
+  # Порт наружу не публикуется. Тот же сервис нужен бэкапу.
+  postgres:
+    image: pgvector/pgvector:pg16
+    profiles: ["memory", "backup"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: memory
+    mem_limit: 512m
+    memswap_limit: 512m
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d memory"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis-backup:
+    image: redis:7-alpine
+    profiles: ["backup"]
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      BACKUP_DIR: /backups
+      KEEP_DAYS: "7"
+    volumes:
+      - ./backups/redis:/backups
+      - ./scripts/backup_redis.sh:/backup_redis.sh:ro
+    entrypoint: ["/bin/sh", "/backup_redis.sh"]
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  pg-backup:
+    image: pgvector/pgvector:pg16
+    profiles: ["backup"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+      PGDATABASE: memory
+      BACKUP_DIR: /backups
+      KEEP_DAYS: "7"
+    volumes:
+      - ./backups/postgres:/backups
+      - ./scripts/backup_postgres.sh:/backup_postgres.sh:ro
+    entrypoint: ["/bin/sh", "/backup_postgres.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  redis_data:
+  pg_data:

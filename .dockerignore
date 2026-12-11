@@ -1,0 +1,25 @@
+.venv
+venv
+.env
+.git
+.cursor
+.github
+.mypy_cache
+.pytest_cache
+.ruff_cache
+__pycache__
+tests
+# В образ нужен только entrypoint. Остальное в scripts/ — хостовые бэкапы и пробы.
+scripts/*
+!scripts/docker-entrypoint.sh
+artifacts
+backups
+# Внутренние ТЗ и контракты. В git их нет, при локальной сборке не должны попасть в слой.
+app/docs/
+*.md
+!README.md
+*.log
+*.png
+*.jpg
+*.jpeg
+*.webp
