@@ -29,7 +29,7 @@ COPY --chown=app:app . .
 
 USER app
 
-EXPOSE 8086 8087
+EXPOSE 8086
 
 ENTRYPOINT ["/bin/sh", "/app/scripts/docker-entrypoint.sh"]
 CMD ["python", "-m", "app.bot"]

@@ -167,7 +167,7 @@ async def recover_stale_processing(
     *,
     now: datetime | None = None,
 ) -> dict[str, int]:
-    """Снимает зависший processing и старый queued: файл можно прислать снова.
+    """Снимает зависший processing: файл можно прислать снова.
 
     ``MEMORY_DECAY_ENABLED`` здесь ни при чём — это не затухание.
     """

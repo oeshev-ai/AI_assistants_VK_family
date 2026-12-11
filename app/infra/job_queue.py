@@ -91,12 +91,10 @@ async def generate_image(
     model: str | None,
     size: str,
     *,
-    timeout: float | None = None,
     billing_user_id: int | None = None,
     background: str | None = None,
 ) -> list[str]:
-    """Картинка в этом процессе. ``timeout`` оставлен для совместимости вызовов."""
-    del timeout
+    """Картинка в этом процессе. Срок ждёт клиент провайдера."""
     _remember_user(billing_user_id)
     from app.infra.tasks import generate_image_task
 
@@ -115,10 +113,8 @@ async def edit_images(
     model: str | None = None,
     labels: list[str] | None = None,
     size: str | None = None,
-    timeout: float | None = None,
     billing_user_id: int | None = None,
 ) -> list[str]:
-    del timeout
     _remember_user(billing_user_id)
     from app.infra.tasks import edit_image_task
 
@@ -142,10 +138,8 @@ async def synthesize_speech(
     voice: str | None = None,
     response_format: str | None = None,
     role: str | None = None,
-    timeout: float | None = None,
     billing_user_id: int | None = None,
 ) -> Any:
-    del timeout
     _remember_user(billing_user_id)
     from app.infra.tasks import synthesize_speech_task
 
@@ -168,10 +162,8 @@ async def transcribe_audio(
     filename: str = "voice.ogg",
     model: str | None = None,
     language: str | None = None,
-    timeout: float | None = None,
     billing_user_id: int | None = None,
 ) -> TranscriptionResult:
-    del timeout
     _remember_user(billing_user_id)
     from app.infra.tasks import transcribe_audio_task
 

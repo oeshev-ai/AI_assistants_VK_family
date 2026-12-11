@@ -1,4 +1,4 @@
-"""Зависший processing и старый queued становятся interrupted."""
+"""Зависший processing становится interrupted. queued sweep не трогает."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ async def test_old_processing_becomes_interrupted(enabled: None) -> None:
 
 
 @pytest.mark.asyncio
-async def test_old_queued_becomes_interrupted(enabled: None) -> None:
+async def test_old_queued_stays_queued(enabled: None) -> None:
     start = datetime(2026, 6, 1, tzinfo=UTC)
     moment = {"at": start}
     files = _store(moment)
@@ -77,9 +77,8 @@ async def test_old_queued_becomes_interrupted(enabled: None) -> None:
     counts = await recover_stale_processing(files, now=_later(start))
     saved = await files.get(1, row.id)
     assert saved is not None
-    assert saved.status == "failed"
-    assert saved.error_code == "interrupted"
-    assert counts["interrupted"] == 1
+    assert saved.status == "queued"
+    assert counts["interrupted"] == 0
 
 
 @pytest.mark.asyncio

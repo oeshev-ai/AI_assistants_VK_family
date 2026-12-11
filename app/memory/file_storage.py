@@ -436,11 +436,6 @@ class FakeFileStorage:
                     row, status="failed", error_code="interrupted"
                 )
                 changed += 1
-            elif row.status == "queued" and row.created_at < before:
-                self._files[file_id] = _replace(
-                    row, status="failed", error_code="interrupted"
-                )
-                changed += 1
         return changed
 
     async def fail_stale_facts(self, before: datetime) -> int:
@@ -919,12 +914,8 @@ class PostgresFileStorage:
                 """
                 UPDATE memory_files
                 SET status = 'failed', error_code = 'interrupted'
-                WHERE (
-                    status = 'processing'
-                    AND (processing_at IS NULL OR processing_at < $1)
-                ) OR (
-                    status = 'queued' AND created_at < $1
-                )
+                WHERE status = 'processing'
+                  AND (processing_at IS NULL OR processing_at < $1)
                 """,
                 before,
             )

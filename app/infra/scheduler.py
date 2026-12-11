@@ -18,7 +18,7 @@ _TICK_SECONDS = 20.0
 async def sweep_stale_memory(
     files: Any, *, now: datetime | None = None
 ) -> dict[str, int]:
-    """Зависший processing (и старый queued) становится interrupted."""
+    """Зависший processing становится interrupted."""
     if files is None:
         return {}
     return await recover_stale_processing(files, now=now)
